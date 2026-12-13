@@ -1,0 +1,162 @@
+name: Okuma Testi
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Node kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Playwright kur
+        run: |
+          npm init -y
+          npm install playwright
+          npx playwright install --with-deps chromium
+
+      - name: Testi yaz ve calistir
+        run: |
+          cat > test.js <<'EOF'
+          const { chromium } = require('playwright');
+          const fs = require('fs');
+
+          const SITES = [
+            { ad: 'Migros', url: 'https://www.migros.com.tr/hemen/dove-deeply-nourishing-dus-jeli-450-ml-p-20cbff5' },
+            { ad: 'Watsons', url: 'https://www.watsons.com.tr/dove-nemlendirici-dus-jeli-deeply-nourishing-450-ml/p/BP_139230' },
+            { ad: 'Gratis', url: 'https://www.gratis.com/dus-jeli/dove-nemlendirici-dus-jeli-deeply-nourishing-450-ml-p-10038276' },
+            { ad: 'Rossmann', url: 'https://www.rossmann.com.tr/dove-dus-jeli-deeply-nourishing-450-ml-p-st13050317' }
+          ];
+
+          const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const PRICE_RE = /(\d{1,3}(?:\.\d{3})*,\d{2})\s*(?:₺|TL)|₺\s*(\d{1,3}(?:\.\d{3})*,\d{2})/g;
+          const CAMPAIGN_RE = /(\d+\s*al\s*\d+\s*öde|\d+\.\s*ürün[^.\n]{0,40}|çok al az öde|sepette[^.\n]{0,40}|money[^.\n]{0,30}|%\s?\d+\s*indirim|\d+\s*tl\s*indirim|kampanya[^.\n]{0,40}|indirim[^.\n]{0,30})/g;
+          const STOCK_WORDS = ['tükendi', 'stokta yok', 'gelince haber ver', 'stokta var', 'sepete ekle', 'stokta'];
+          const BLOCK_WORDS = ['access denied', 'just a moment', 'captcha', 'erişim engellendi', 'forbidden', 'are you a robot', 'unusual traffic'];
+
+          function findPrices(text) {
+            const out = [];
+            for (const m of text.matchAll(PRICE_RE)) {
+              const p = m[1] || m[2];
+              if (!out.includes(p)) out.push(p);
+              if (out.length >= 6) break;
+            }
+            return out;
+          }
+
+          function findCampaigns(text) {
+            const low = text.toLocaleLowerCase('tr-TR');
+            const out = [];
+            for (const m of low.matchAll(CAMPAIGN_RE)) {
+              const t = m[0].trim().replace(/\s+/g, ' ');
+              if (!out.includes(t)) out.push(t);
+              if (out.length >= 8) break;
+            }
+            return out;
+          }
+
+          function findStock(text) {
+            const low = text.toLocaleLowerCase('tr-TR');
+            return STOCK_WORDS.filter(function (w) { return low.includes(w); });
+          }
+
+          function jsonLdPrices(scripts) {
+            const found = [];
+            function walk(o) {
+              if (!o || typeof o !== 'object') return;
+              if (Array.isArray(o)) { o.forEach(walk); return; }
+              if (o.price !== undefined && (o['@type'] === 'Offer' || o.priceCurrency)) {
+                found.push(String(o.price) + (o.priceCurrency ? ' ' + o.priceCurrency : ''));
+              }
+              if (o.lowPrice !== undefined) found.push(String(o.lowPrice));
+              Object.values(o).forEach(walk);
+            }
+            for (const s of scripts) {
+              try { walk(JSON.parse(s)); } catch (e) { /* bos gec */ }
+            }
+            return Array.from(new Set(found));
+          }
+
+          function readPage() {
+            const meta = function (sel) {
+              const el = document.querySelector(sel);
+              return el ? (el.content || el.getAttribute('content') || '') : '';
+            };
+            const h1El = document.querySelector('h1');
+            return {
+              ogTitle: meta('meta[property="og:title"]'),
+              ogImage: meta('meta[property="og:image"]'),
+              metaPrice: meta('meta[property="product:price:amount"]') || meta('meta[property="og:price:amount"]') || meta('meta[itemprop="price"]'),
+              ld: Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map(function (s) { return s.textContent; }),
+              h1: h1El ? h1El.innerText.trim() : '',
+              pageTitle: document.title || '',
+              body: document.body ? document.body.innerText : ''
+            };
+          }
+
+          async function main() {
+            const browser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
+            const context = await browser.newContext({
+              userAgent: UA,
+              locale: 'tr-TR',
+              timezoneId: 'Europe/Istanbul',
+              viewport: { width: 1366, height: 900 }
+            });
+            const lines = ['# Okuma testi sonucu', ''];
+
+            for (const s of SITES) {
+              const page = await context.newPage();
+              lines.push('## ' + s.ad);
+              try {
+                const resp = await page.goto(s.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+                const status = resp ? resp.status() : 'yok';
+                await page.waitForTimeout(8000);
+                const d = await page.evaluate(readPage);
+
+                let region = d.body;
+                if (d.h1) {
+                  const i = d.body.indexOf(d.h1);
+                  if (i >= 0) region = d.body.slice(i, i + 2500);
+                }
+                const lowAll = (d.pageTitle + ' ' + d.body.slice(0, 3000)).toLocaleLowerCase('tr-TR');
+                const blocked = BLOCK_WORDS.filter(function (w) { return lowAll.includes(w); });
+                const prices = findPrices(region);
+                const ld = jsonLdPrices(d.ld);
+                const stock = findStock(region);
+                const camp = findCampaigns(region);
+
+                lines.push('- Sayfa durumu: HTTP ' + status);
+                lines.push('- Engel belirtisi: ' + (blocked.length ? 'VAR (' + blocked.join(', ') + ')' : 'yok'));
+                lines.push('- Ürün adı: ' + (d.ogTitle || d.h1 || 'BULUNAMADI'));
+                lines.push('- Görsel: ' + (d.ogImage ? 'VAR' : 'BULUNAMADI'));
+                const mp = (d.metaPrice && d.metaPrice !== 'null' && d.metaPrice !== 'undefined') ? d.metaPrice : '';
+                const hidden = [mp].concat(ld).filter(Boolean);
+                lines.push('- Fiyat (gizli bilgiden): ' + (hidden.length ? hidden.join(' | ') : 'yok'));
+                lines.push('- Fiyat (sayfa yazısından): ' + (prices.length ? prices.join(' | ') : 'BULUNAMADI'));
+                lines.push('- Stok ipuçları: ' + (stock.length ? stock.join(', ') : 'yok'));
+                lines.push('- Kampanya ipuçları: ' + (camp.length ? camp.join(' | ') : 'yok'));
+                if (!prices.length) {
+                  lines.push('- Sayfa başı (inceleme için): ' + region.slice(0, 300).replace(/\s+/g, ' '));
+                }
+              } catch (e) {
+                lines.push('- HATA: ' + String(e.message).split('\n')[0]);
+              }
+              lines.push('');
+              await page.close();
+            }
+
+            await browser.close();
+            const out = lines.join('\n');
+            console.log(out);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + '\n');
+            }
+          }
+
+          main().catch(function (e) { console.error(e); process.exit(1); });
+          EOF
+          node test.js
