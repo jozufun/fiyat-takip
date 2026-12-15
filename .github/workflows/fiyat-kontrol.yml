@@ -1,0 +1,39 @@
+name: Fiyat Kontrol
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Türkiye saatiyle 06:00, 11:00, 16:00, 21:00 (GitHub saati UTC kullanır)
+    - cron: '0 3,8,13,18 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fiyat-kontrol
+  cancel-in-progress: false
+
+jobs:
+  kontrol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Dosyalari al
+        uses: actions/checkout@v4
+
+      - name: Node kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Kurulum
+        run: |
+          npm init -y
+          npm install playwright @supabase/supabase-js@2
+          npx playwright install --with-deps chromium
+
+      - name: Fiyatlari kontrol et
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: node kontrol.js
