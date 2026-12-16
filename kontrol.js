@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const { createClient } = require('@supabase/supabase-js');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const { PRICE_TEXT_RE, CARD_RE, KART_MARKALARI, BLOCK_WORDS, CAMPAIGN_PATTERNS, SKIP_SITES } = require('./kurallar');
+const { PRICE_TEXT_RE, CARD_RE, MONEY_RE, MONEY_YAZISI, KART_MARKALARI, BLOCK_WORDS, CAMPAIGN_PATTERNS, SKIP_SITES } = require('./kurallar');
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_KEY = (process.env.SUPABASE_SECRET_KEY || '').trim();
@@ -132,6 +132,11 @@ function sonucuCikar(d, status) {
     if (i >= 0) region = d.body.slice(i, i + 2500);
   }
   const regionLow = region.toLocaleLowerCase('tr-TR');
+  // Asıl ürünün bölgesi: başlıktan ilk "Sepete Ekle"ye kadar (altındaki öneri ürünleri karışmasın)
+  const sepeteIdx = regionLow.indexOf('sepete ekle');
+  const anaBolge = sepeteIdx >= 0 ? region.slice(0, sepeteIdx) : region.slice(0, 800);
+  const kampanyaBolge = sepeteIdx >= 0 ? region.slice(0, sepeteIdx + 300) : region.slice(0, 800);
+  const anaLow = anaBolge.toLocaleLowerCase('tr-TR');
   const ld = ldBilgi(d.ld);
 
   let fiyat = null;
@@ -141,25 +146,37 @@ function sonucuCikar(d, status) {
   }
   if (!fiyat) fiyat = parsePrice(d.metaPrice);
   if (!fiyat) {
-    const t = metindenFiyatlar(region);
+    let t = metindenFiyatlar(anaBolge);
+    if (!t.length) t = metindenFiyatlar(region);
     fiyat = t.length ? t[0] : null;
   }
 
   let kart = null;
   let ipucu = null;
-  const km = CARD_RE.exec(region);
-  if (km) kart = parsePrice(km[1].replace(/\s+/g, ''));
+  // Migros Money: normal fiyat ve Money fiyatı birlikte yazılıyor; gizli bilgideki fiyat Money fiyatı olabilir
+  const mm = MONEY_RE.exec(anaLow);
+  if (mm) {
+    const normal = parsePrice(mm[1].replace(/\s+/g, ''));
+    const money = parsePrice(mm[2].replace(/\s+/g, ''));
+    if (normal && money && money < normal) { fiyat = normal; kart = money; }
+  }
+  if (kart === null) {
+    const km = CARD_RE.exec(anaBolge);
+    if (km) kart = parsePrice(km[1].replace(/\s+/g, ''));
+  }
   if (kart && fiyat && kart >= fiyat) kart = null;
   if (kart === null) {
-    const km2 = KART_MARKALARI.exec(region);
-    if (km2) {
-      const a = Math.max(0, km2.index - 20);
-      ipucu = 'kart yazısı var ama fiyatı okunamadı: «' + region.slice(a, km2.index + 70).replace(/\n/g, '⏎').replace(/\s+/g, ' ') + '»';
+    const km2 = KART_MARKALARI.exec(anaBolge);
+    const km3 = MONEY_YAZISI.exec(anaLow);
+    const eslesme = km2 || km3;
+    if (eslesme) {
+      const a = Math.max(0, eslesme.index - 20);
+      ipucu = 'kart/Money yazısı var ama fiyatı okunamadı: «' + anaBolge.slice(a, eslesme.index + 90).replace(/\n/g, '⏎').replace(/\s+/g, ' ') + '»';
     }
   }
 
   const stokta = stokDurumu(ld.avail, regionLow);
-  const kampanya = kampanyaBul(region);
+  const kampanya = kampanyaBul(kampanyaBolge);
   const ad = temizAd(d.ogTitle || d.h1 || d.pageTitle);
   const gorsel = d.ogImage || null;
 
