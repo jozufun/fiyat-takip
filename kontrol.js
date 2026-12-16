@@ -5,17 +5,7 @@ const { chromium } = require('playwright');
 const { createClient } = require('@supabase/supabase-js');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const PRICE_TEXT_RE = /(\d{1,3}(?:\.\d{3})*,\s?\d{2})\s*(?:₺|TL)|₺\s*(\d{1,3}(?:\.\d{3})*,\s?\d{2})/g;
-const CARD_RE = /(?:rossmann\s*card|watsons\s*card|money)[^\d\n]{0,12}?(\d{1,3}(?:\.\d{3})*,\s?\d{2})\s*(?:₺|TL)/i;
-const BLOCK_WORDS = ['access denied', 'just a moment', 'captcha', 'erişim engellendi', 'forbidden', 'are you a robot', 'unusual traffic'];
-const CAMPAIGN_PATTERNS = [
-  /\d+\s*al\s*\d+\s*öde/g,
-  /çok al az öde/g,
-  /\d+\.\s*ürüne?\s*%\s?\d+(?:\s*indirim)?/g,
-  /sepette\s*(?:ekstra\s*)?(?:%\s?\d+|\d+\s*tl)\s*indirim/g,
-  /\d+\s*tl\s*indirim/g
-];
-const SKIP_SITES = { watsons: 'Watsons şimdilik GitHub adresinden okunamıyor (site engelliyor)' };
+const { PRICE_TEXT_RE, CARD_RE, KART_MARKALARI, BLOCK_WORDS, CAMPAIGN_PATTERNS, SKIP_SITES } = require('./kurallar');
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_KEY = (process.env.SUPABASE_SECRET_KEY || '').trim();
@@ -156,9 +146,17 @@ function sonucuCikar(d, status) {
   }
 
   let kart = null;
+  let ipucu = null;
   const km = CARD_RE.exec(region);
   if (km) kart = parsePrice(km[1].replace(/\s+/g, ''));
   if (kart && fiyat && kart >= fiyat) kart = null;
+  if (kart === null) {
+    const km2 = KART_MARKALARI.exec(region);
+    if (km2) {
+      const a = Math.max(0, km2.index - 20);
+      ipucu = 'kart yazısı var ama fiyatı okunamadı: «' + region.slice(a, km2.index + 70).replace(/\n/g, '⏎').replace(/\s+/g, ' ') + '»';
+    }
+  }
 
   const stokta = stokDurumu(ld.avail, regionLow);
   const kampanya = kampanyaBul(region);
@@ -170,7 +168,7 @@ function sonucuCikar(d, status) {
   }
   return {
     durum: stokta === false ? 'stokta_yok' : 'ok',
-    fiyat: fiyat, kart: kart, stokta: stokta, kampanya: kampanya, ad: ad, gorsel: gorsel
+    fiyat: fiyat, kart: kart, stokta: stokta, kampanya: kampanya, ad: ad, gorsel: gorsel, ipucu: ipucu
   };
 }
 
@@ -292,7 +290,8 @@ async function isle(src, s, satirlar, sayac) {
   const fiyatYazi = (s.fiyat !== null ? s.fiyat.toFixed(2) + ' TL' : 'fiyat yok')
     + (s.kart !== null ? ' (kartla ' + s.kart.toFixed(2) + ' TL)' : '')
     + (s.stokta === false ? ' - STOKTA YOK' : '')
-    + (s.kampanya ? ' - kampanya: ' + s.kampanya : '');
+    + (s.kampanya ? ' - kampanya: ' + s.kampanya : '')
+    + (s.ipucu ? ' - NOT: ' + s.ipucu : '');
   const olayYazi = olaylar.length ? ' → ' + olaylar.map(function (o) { return o.tur; }).join(', ') : '';
   satirlar.push('- ✅ ' + etiket + ': ' + fiyatYazi + olayYazi + (onceki.fiyat === null && onceki.stokta === null ? ' (ilk okuma)' : ''));
   sayac.basarili++;
