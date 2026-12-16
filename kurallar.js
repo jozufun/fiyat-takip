@@ -7,8 +7,15 @@ module.exports = {
   PRICE_TEXT_RE: /(\d{1,3}(?:\.\d{3})*,\s*\d{2})\s*(?:₺|TL)|₺\s*(\d{1,3}(?:\.\d{3})*,\s*\d{2})/g,
 
   // Kart / üye fiyatı: "Rossmann Card ile 329,90 TL" (araya satır sonu girse de okur).
-  // Migros Money gibi kuralları, sayfada gerçek örneğini görmeden eklemiyoruz (yanlış okuma riski).
+  // Yeni bir site kuralını sayfada gerçek örneğini görmeden eklemiyoruz (yanlış okuma riski).
   CARD_RE: /(?:rossmann\s*card|watsons\s*card)\D{0,15}?(\d{1,3}(?:\.\d{3})*,\s*\d{2})\s*(?:₺|TL)/i,
+
+  // Migros Money: sayfada "Money'siz Fiyatı 399,95 TL Money ile 199,95 TL" diye yazıyor (gerçek sayfadan alındı).
+  // 1. fiyat normal fiyat, 2. fiyat Money fiyatı. Küçük harfe çevrilmiş metinde aranır.
+  MONEY_RE: /money['’]?siz\s*fiyat[ıi]?\s*(\d{1,3}(?:\.\d{3})*,\s*\d{2})\s*(?:₺|tl)\s*money\s*ile\s*(\d{1,3}(?:\.\d{3})*,\s*\d{2})\s*(?:₺|tl)/,
+
+  // Money yazısı var ama kural eşleşmezse ipucu vermek için
+  MONEY_YAZISI: /money['’]?siz|money\s*ile/,
 
   // Kart yazısı var ama fiyatı okunamazsa ipucu vermek için aranan marka yazıları
   KART_MARKALARI: /(rossmann\s*card|watsons\s*card)/i,
