@@ -1,0 +1,145 @@
+name: Sayfa Incele
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: 'Incelenecek urun linki'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  incele:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Dosyalari al
+        uses: actions/checkout@v4
+
+      - name: Node kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Kurulum
+        run: |
+          npm init -y
+          npm install playwright @supabase/supabase-js@2
+          npx playwright install --with-deps chromium
+
+      - name: Sayfayi incele
+        env:
+          URL_INPUT: ${{ github.event.inputs.url }}
+          SUPABASE_URL: https://ornek.supabase.co
+          SUPABASE_SECRET_KEY: bos-deger
+        run: |
+          cat > inceleme.js <<'EOF'
+          const fs = require('fs');
+          const { chromium } = require('playwright');
+          const { sonucuCikar } = require('./kontrol.js');
+          const { PRICE_TEXT_RE } = require('./kurallar');
+
+          const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+          const URL_INPUT = (process.env.URL_INPUT || '').trim();
+
+          // Tarayıcının içinde çalışır
+          function readPage() {
+            const meta = function (sel) {
+              const el = document.querySelector(sel);
+              return el ? (el.content || el.getAttribute('content') || '') : '';
+            };
+            const h1El = document.querySelector('h1');
+            return {
+              ogTitle: meta('meta[property="og:title"]'),
+              ogImage: meta('meta[property="og:image"]'),
+              metaPrice: meta('meta[property="product:price:amount"]') || meta('meta[property="og:price:amount"]') || meta('meta[itemprop="price"]'),
+              ld: Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map(function (s) { return s.textContent; }),
+              h1: h1El ? h1El.innerText.trim() : '',
+              pageTitle: document.title || '',
+              body: document.body ? document.body.innerText : ''
+            };
+          }
+
+          function gorunur(s) {
+            return String(s).replace(/\n/g, '⏎').replace(/\s+/g, ' ');
+          }
+
+          function baglam(text, re, max) {
+            const out = [];
+            for (const m of text.matchAll(re)) {
+              const a = Math.max(0, m.index - 45);
+              out.push(gorunur(text.slice(a, m.index + m[0].length + 45)));
+              if (out.length >= max) break;
+            }
+            return out;
+          }
+
+          async function main() {
+            const lines = ['# Sayfa incelemesi', '', 'Adres: ' + URL_INPUT, ''];
+            if (!/^https?:\/\//i.test(URL_INPUT)) {
+              lines.push('Adres gecersiz: https:// ile baslamali.');
+            } else {
+              const browser = await chromium.launch({ args: ['--disable-blink-features=AutomationControlled'] });
+              const context = await browser.newContext({ userAgent: UA, locale: 'tr-TR', timezoneId: 'Europe/Istanbul', viewport: { width: 1366, height: 900 } });
+              const page = await context.newPage();
+              try {
+                const resp = await page.goto(URL_INPUT, { waitUntil: 'domcontentloaded', timeout: 45000 });
+                const status = resp ? resp.status() : 0;
+                await page.waitForTimeout(8000);
+                const d = await page.evaluate(readPage);
+                const s = sonucuCikar(d, status);
+
+                lines.push('## Robot bu sayfadan ne okurdu?');
+                lines.push('- Sayfa durumu: HTTP ' + status);
+                lines.push('- Sonuç: ' + s.durum + (s.hata ? ' (' + s.hata + ')' : ''));
+                if (s.durum !== 'engelli' && s.durum !== 'hata') {
+                  lines.push('- Ürün adı: ' + (s.ad || 'BULUNAMADI'));
+                  lines.push('- Görsel: ' + (s.gorsel ? 'VAR' : 'BULUNAMADI'));
+                  lines.push('- Fiyat: ' + (s.fiyat !== null ? s.fiyat.toFixed(2) + ' TL' : 'BULUNAMADI'));
+                  lines.push('- Kart/üye fiyatı: ' + (s.kart !== null ? s.kart.toFixed(2) + ' TL' : 'yok'));
+                  lines.push('- Stok: ' + (s.stokta === true ? 'var' : s.stokta === false ? 'YOK' : 'bilinmiyor'));
+                  lines.push('- Kampanya: ' + (s.kampanya || 'yok'));
+                  if (s.ipucu) lines.push('- NOT: ' + s.ipucu);
+                }
+                lines.push('');
+
+                let region = d.body.slice(0, 4000);
+                if (d.h1) {
+                  const i = d.body.indexOf(d.h1);
+                  if (i >= 0) region = d.body.slice(i, i + 2500);
+                }
+                const low = region.toLocaleLowerCase('tr-TR');
+
+                lines.push('## Gizli ürün bilgisi (JSON-LD) bulundu mu?');
+                lines.push(d.ld.length ? ('Evet, ' + d.ld.length + ' blok. Fiyat alanları: ' + (baglam(d.ld.join(' '), /"(?:price|lowPrice|highPrice)"\s*:\s*"?[\d.,]+"?/g, 6).join(' || ') || 'fiyat alanı yok')) : 'Hayır');
+                lines.push('');
+
+                lines.push('## Sayfa yazısındaki fiyat adayları (çevresiyle)');
+                const fa = baglam(region, PRICE_TEXT_RE, 12);
+                (fa.length ? fa : ['(yok)']).forEach(function (x) { lines.push('- `' + x + '`'); });
+                lines.push('');
+
+                lines.push('## İndirim / kart / Money / kampanya geçen yerler');
+                const ik = baglam(low, /money|indirim|kampanya|kart|üye|%\s?\d+|\d+\s*al\s*\d+\s*öde/g, 12);
+                (ik.length ? ik : ['(yok)']).forEach(function (x) { lines.push('- `' + x + '`'); });
+                lines.push('');
+
+                lines.push('## Ürün bölgesinin başı (⏎ = satır sonu)');
+                lines.push('```');
+                lines.push(gorunur(region.slice(0, 1500)));
+                lines.push('```');
+              } catch (e) {
+                lines.push('HATA: ' + String(e.message).split('\n')[0]);
+              }
+              await browser.close();
+            }
+            const out = lines.join('\n');
+            console.log(out);
+            if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + '\n');
+          }
+
+          main().catch(function (e) { console.error(e); process.exit(1); });
+          EOF
+          node inceleme.js
