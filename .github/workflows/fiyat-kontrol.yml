@@ -32,8 +32,25 @@ jobs:
           npm install playwright @supabase/supabase-js@2
           npx playwright install --with-deps chromium
 
+      - name: Supabase adresini temizle
+        env:
+          HAM_URL: ${{ secrets.SUPABASE_URL }}
+        run: |
+          node -e '
+          try {
+            const u = new URL(process.env.HAM_URL.trim());
+            const yol = u.pathname.replace(/\/+$/, "");
+            console.log("Adres yolu: " + (yol || "(temiz)"));
+            console.log(".supabase.co ile bitiyor mu: " + (u.hostname.endsWith(".supabase.co") ? "evet" : "hayir"));
+            require("fs").appendFileSync(process.env.GITHUB_ENV, "SUPABASE_URL_TEMIZ=" + u.origin + "\n");
+          } catch (e) {
+            console.log("Adres gecersiz: https:// ile basliyor mu kontrol et");
+            process.exit(1);
+          }
+          '
+
       - name: Fiyatlari kontrol et
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ env.SUPABASE_URL_TEMIZ }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: node kontrol.js
