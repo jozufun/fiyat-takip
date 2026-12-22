@@ -27,14 +27,21 @@ async function main() {
   webpush.setVapidDetails('https://github.com/jozufun/fiyat-takip',
     process.env.VAPID_PUBLIC_KEY.trim(), process.env.VAPID_PRIVATE_KEY.trim());
   const test = process.env.TEST === '1';
+  const cokme = process.env.ROBOT_HATA === '1';
 
   let olaylar = [];
-  if (!test) {
+  let bozuk = [];
+  if (!test && !cokme) {
     const r = await db.from('fiyat_olaylar')
       .select('id, tur, yeni_deger, kaynak:fiyat_kaynaklar(site, urun:fiyat_urunler(ad))').eq('bildirildi', false);
     if (r.error) throw new Error('Olaylar okunamadı: ' + r.error.message);
     olaylar = r.data;
-    if (!olaylar.length) return console.log('Bildirilecek yeni olay yok.');
+    // Art arda 3. kez okunamayan linkler: yalnız bu turda 3'e ulaşanlar, bir kez bildirilir
+    const h = await db.from('fiyat_kaynaklar').select('site, urun:fiyat_urunler(ad)')
+      .eq('hata_sayisi', 3).gte('son_kontrol', new Date(Date.now() - 30 * 60000).toISOString());
+    if (h.error) throw new Error('Hatalı kaynaklar okunamadı: ' + h.error.message);
+    bozuk = h.data;
+    if (!olaylar.length && !bozuk.length) return console.log('Bildirilecek yeni olay yok.');
   }
 
   const c = await db.from('fiyat_bildirim_cihazlari').select('*');
@@ -45,11 +52,23 @@ async function main() {
     return;
   }
 
-  const govde = JSON.stringify(test ? { baslik: 'Fiyat Takip', govde: 'Deneme bildirimi çalışıyor ✓' } : ileti(olaylar));
+  const iletiler = [];
+  if (test) iletiler.push({ baslik: 'Fiyat Takip', govde: 'Deneme bildirimi çalışıyor ✓' });
+  if (cokme) iletiler.push({ baslik: 'Robot hata verdi', govde: 'Son fiyat kontrolü tamamlanamadı. Ayrıntı GitHub Actions sayfasında.' });
+  if (olaylar.length) iletiler.push(ileti(olaylar));
+  if (bozuk.length) {
+    iletiler.push({
+      baslik: 'Okunamayan link var',
+      govde: bozuk.slice(0, 4).map(function (k) { return ((k.urun && k.urun.ad) || 'Ürün').slice(0, 40) + ' · ' + k.site; }).join('\n')
+        + (bozuk.length > 4 ? '\nve ' + (bozuk.length - 4) + ' tane daha' : '') + '\n3 kontroldür okunamıyor.'
+    });
+  }
   let giden = 0;
   for (const x of c.data) {
     try {
-      await webpush.sendNotification({ endpoint: x.endpoint, keys: { p256dh: x.p256dh, auth: x.auth } }, govde, { TTL: 86400, urgency: 'high' });
+      for (const m of iletiler) {
+        await webpush.sendNotification({ endpoint: x.endpoint, keys: { p256dh: x.p256dh, auth: x.auth } }, JSON.stringify(m), { TTL: 86400, urgency: 'high' });
+      }
       giden++;
       console.log(x.cihaz_adi + ': gönderildi');
     } catch (e) {
@@ -59,7 +78,7 @@ async function main() {
     }
   }
   if (!giden) { process.exitCode = 1; return; }
-  if (!test) {
+  if (olaylar.length) {
     const u = await db.from('fiyat_olaylar').update({ bildirildi: true }).in('id', olaylar.map(function (o) { return o.id; }));
     if (u.error) throw new Error('Olaylar işaretlenemedi: ' + u.error.message);
   }

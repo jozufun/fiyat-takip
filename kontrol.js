@@ -318,7 +318,8 @@ async function isle(src, s, satirlar, sayac) {
 
   if (s.durum === 'engelli' || s.durum === 'hata') {
     await dbKontrol(await db.from('fiyat_kaynaklar').update({
-      durum: s.durum, hata_mesaji: s.hata, son_kontrol: simdi
+      durum: s.durum, hata_mesaji: s.hata, son_kontrol: simdi,
+      hata_sayisi: (src.hata_sayisi || 0) + 1
     }).eq('id', src.id), 'Kaynak güncellenemedi');
     satirlar.push('- ⚠️ ' + etiket + ': ' + s.hata);
     sayac.sorunlu++;
@@ -345,7 +346,8 @@ async function isle(src, s, satirlar, sayac) {
     stokta: s.stokta,
     kampanya: s.kampanya,
     son_kontrol: simdi,
-    hata_mesaji: null
+    hata_mesaji: null,
+    hata_sayisi: 0
   }).eq('id', src.id), 'Kaynak güncellenemedi');
 
   if (olaylar.length) {
