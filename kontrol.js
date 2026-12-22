@@ -53,8 +53,8 @@ function temizAd(s) {
   return String(s || '').replace(/\s*[-|–]\s*(Gratis|Watsons|Migros|Rossmann)[^-|–]*$/i, '').trim();
 }
 
-// Migros sepet fiyatı: "50 TL SEPETTE 159,95 TL" (gerçek sayfadan alındı). Küçük harfli metinde aranır.
-const SEPET_RE = /(\d+)\s*tl\s*sepette\s*(\d{1,3}(?:\.\d{3})*,\s*\d{2})\s*(?:₺|tl)/;
+// Migros sepet fiyatı: "50 TL SEPETTE 159,95 TL" ya da kuruşsuz "50 TL SEPETTE 390 TL" (gerçek sayfadan alındı). Küçük harfli metinde aranır.
+const SEPET_RE = /(\d+)\s*tl\s*sepette\s*(\d[\d.]*(?:,\s*\d{2})?)\s*(?:₺|tl)/;
 
 // Görsel adresini tam adrese çevirir; klasör adresi, logo, yükleniyor resmi gibi bozukları eler
 function gorselAdresi(src, sayfaUrl) {
@@ -142,7 +142,7 @@ function kampanyaBul(text) {
 
 function stokDurumu(avail, regionLow) {
   const a = avail.join(' ').toLowerCase();
-  if (regionLow.includes('gelince haber ver')) return false;
+  if (regionLow.includes('gelince haber ver') || regionLow.includes('bu ürün stokta yoktur')) return false;
   if (a.includes('outofstock') || a.includes('soldout')) return false;
   if (a.includes('instock') || regionLow.includes('sepete ekle')) return true;
   if (regionLow.includes('tükendi') || regionLow.includes('stokta yok')) return false;
@@ -221,10 +221,11 @@ function sonucuCikar(d, status) {
   let sepetYazi = null;
   const sm = SEPET_RE.exec(anaLow);
   if (sm) {
-    const sepet = parsePrice(sm[2].replace(/\s+/g, ''));
+    const sepetHam = sm[2].replace(/\s+/g, '');
+    const sepet = parsePrice(sepetHam.replace(/\./g, '')); // nokta burada binlik ayracı
     if (sepet && fiyat && sepet < fiyat) {
       if (kart === null || sepet < kart) kart = sepet;
-      sepetYazi = sm[1] + ' TL sepette ' + sm[2].replace(/\s+/g, '') + ' TL';
+      sepetYazi = sm[1] + ' TL sepette ' + sepetHam + ' TL';
     }
   }
   if (kart && fiyat && kart >= fiyat) kart = null;
