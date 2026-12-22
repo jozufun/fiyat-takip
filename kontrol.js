@@ -53,6 +53,54 @@ function temizAd(s) {
   return String(s || '').replace(/\s*[-|–]\s*(Gratis|Watsons|Migros|Rossmann)[^-|–]*$/i, '').trim();
 }
 
+// Migros sepet fiyatı: "50 TL SEPETTE 159,95 TL" (gerçek sayfadan alındı). Küçük harfli metinde aranır.
+const SEPET_RE = /(\d+)\s*tl\s*sepette\s*(\d{1,3}(?:\.\d{3})*,\s*\d{2})\s*(?:₺|tl)/;
+
+// Görsel adresini tam adrese çevirir; klasör adresi, logo, yükleniyor resmi gibi bozukları eler
+function gorselAdresi(src, sayfaUrl) {
+  const s = String(src || '').trim();
+  if (!s || s.startsWith('data:')) return null;
+  try {
+    const u = new URL(s, sayfaUrl || undefined);
+    if (!/^https?:$/.test(u.protocol) || u.pathname.endsWith('/')) return null;
+    if (/logo|placeholder|no-?image|\.gif$|\.svg$/i.test(u.pathname)) return null;
+    return u.href;
+  } catch (e) {
+    return null;
+  }
+}
+
+function ldGorseller(scripts) {
+  const out = [];
+  function walk(o) {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) { o.forEach(walk); return; }
+    if ([].concat(o['@type']).includes('Product')) {
+      [].concat(o.image || []).forEach(function (g) { out.push(typeof g === 'string' ? g : g && (g.url || g.contentUrl)); });
+    }
+    Object.values(o).forEach(walk);
+  }
+  for (const s of scripts || []) {
+    try { walk(JSON.parse(s)); } catch (e) { /* bozuk JSON, gec */ }
+  }
+  return out;
+}
+
+// Sırayla dener: og, twitter, gizli ürün bilgisi, sayfadaki asıl ürün resmi
+function gorselSec(d) {
+  const sade = function (x) { return String(x || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR'); };
+  const adlar = [d.h1, d.ogTitle].map(sade).filter(Boolean);
+  const resimler = (d.imgs || []).filter(function (i) {
+    // ürün adıyla aynı açıklamalı resim; Şok'ta açıklama "product", adres /product-assets/
+    return adlar.includes(sade(i.alt)) || (i.alt === 'product' && i.src.includes('/product-assets/'));
+  }).map(function (i) { return i.src; });
+  for (const aday of [d.ogImage, d.twImage].concat(ldGorseller(d.ld), resimler)) {
+    const g = gorselAdresi(aday, d.url);
+    if (g) return g;
+  }
+  return null;
+}
+
 function ldBilgi(scripts) {
   const prices = [];
   const avail = [];
@@ -111,6 +159,11 @@ function readPage() {
   return {
     ogTitle: meta('meta[property="og:title"]'),
     ogImage: meta('meta[property="og:image"]'),
+    twImage: meta('meta[name="twitter:image"]'),
+    url: location.href,
+    imgs: Array.from(document.querySelectorAll('img[alt]')).slice(0, 80).map(function (i) {
+      return { alt: i.getAttribute('alt') || '', src: i.getAttribute('data-src') || i.currentSrc || i.getAttribute('src') || '' };
+    }),
     metaPrice: meta('meta[property="product:price:amount"]') || meta('meta[property="og:price:amount"]') || meta('meta[itemprop="price"]'),
     ld: Array.from(document.querySelectorAll('script[type="application/ld+json"]')).map(function (s) { return s.textContent; }),
     h1: h1El ? h1El.innerText.trim() : '',
@@ -164,6 +217,16 @@ function sonucuCikar(d, status) {
     const km = CARD_RE.exec(anaBolge);
     if (km) kart = parsePrice(km[1].replace(/\s+/g, ''));
   }
+  // Sepet fiyatı: kart fiyatı alanına yazılır (düşükse), şartı kampanya olarak gösterilir
+  let sepetYazi = null;
+  const sm = SEPET_RE.exec(anaLow);
+  if (sm) {
+    const sepet = parsePrice(sm[2].replace(/\s+/g, ''));
+    if (sepet && fiyat && sepet < fiyat) {
+      if (kart === null || sepet < kart) kart = sepet;
+      sepetYazi = sm[1] + ' TL sepette ' + sm[2].replace(/\s+/g, '') + ' TL';
+    }
+  }
   if (kart && fiyat && kart >= fiyat) kart = null;
   if (kart === null) {
     const km2 = KART_MARKALARI.exec(anaBolge);
@@ -176,9 +239,9 @@ function sonucuCikar(d, status) {
   }
 
   const stokta = stokDurumu(ld.avail, regionLow);
-  const kampanya = kampanyaBul(kampanyaBolge);
+  const kampanya = [sepetYazi, kampanyaBul(kampanyaBolge)].filter(Boolean).join(' | ') || null;
   const ad = temizAd(d.ogTitle || d.h1 || d.pageTitle);
-  const gorsel = d.ogImage || null;
+  const gorsel = gorselSec(d);
 
   if (fiyat === null && stokta !== false) {
     return { durum: 'hata', hata: 'Fiyat bulunamadı (HTTP ' + status + ')' };
@@ -297,7 +360,8 @@ async function isle(src, s, satirlar, sayac) {
   // Ürünün görseli boşsa doldur; ad "Okunuyor..." ise sayfadan al
   if (src.urun) {
     const guncel = {};
-    if (!src.urun.gorsel && s.gorsel) guncel.gorsel = s.gorsel;
+    // kayıtlı görsel boş ya da bozuksa yenisiyle değiştir
+    if (!gorselAdresi(src.urun.gorsel) && s.gorsel) guncel.gorsel = s.gorsel;
     if (/^okunuyor/i.test(src.urun.ad || '') && s.ad) guncel.ad = s.ad;
     if (Object.keys(guncel).length) {
       await dbKontrol(await db.from('fiyat_urunler').update(guncel).eq('id', src.urun.id), 'Ürün güncellenemedi');
