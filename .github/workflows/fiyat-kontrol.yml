@@ -50,6 +50,7 @@ jobs:
           '
 
       - name: Fiyatlari kontrol et
+        timeout-minutes: 18
         env:
           SUPABASE_URL: ${{ env.SUPABASE_URL_TEMIZ }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
@@ -58,6 +59,16 @@ jobs:
       - name: Bildirim gonder
         if: ${{ !cancelled() }}
         env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: node bildirim.js
+
+      - name: Robot hatasini bildir
+        if: ${{ failure() }}
+        env:
+          ROBOT_HATA: '1'
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
