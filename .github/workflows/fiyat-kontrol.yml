@@ -63,3 +63,16 @@ jobs:
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
         run: node bildirim.js
+
+  # 60 gün kuralı: depo 60 gün sessiz kalırsa GitHub zamanlamayı kapatır.
+  # Bu iş her turda zamanlamayı yeniden "açık" diye işaretler.
+  canli-tut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Zamanlamayi canli tut
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method PUT "repos/${{ github.repository }}/actions/workflows/fiyat-kontrol.yml/enable"
