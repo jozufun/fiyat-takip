@@ -29,7 +29,7 @@ jobs:
       - name: Kurulum
         run: |
           npm init -y
-          npm install playwright @supabase/supabase-js@2
+          npm install playwright @supabase/supabase-js@2 web-push@3
           npx playwright install --with-deps chromium
 
       - name: Supabase adresini temizle
@@ -54,3 +54,12 @@ jobs:
           SUPABASE_URL: ${{ env.SUPABASE_URL_TEMIZ }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
         run: node kontrol.js
+
+      - name: Bildirim gonder
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: node bildirim.js
