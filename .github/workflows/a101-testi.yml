@@ -1,0 +1,16 @@
+name: A101 Testi
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: A101 fiyat adresini dene
+        run: |
+          curl -sS --max-time 30 \
+            -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36" \
+            -H "Origin: https://www.a101.com.tr" \
+            -H "Referer: https://www.a101.com.tr/" \
+            -o cevap.txt -w "HTTP DURUMU: %{http_code}\n" \
+            'https://rio.a101.com.tr/dbmk89vnr/CALL/Store/getProductBySku/I916?sku=23001272&channel=SLOT&__culture=tr-TR&__platform=web&data=e30%3D&__isbase64=true'
+          head -c 800 cevap.txt
