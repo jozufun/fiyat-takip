@@ -392,6 +392,11 @@ async function atla(src, satirlar) {
   satirlar.push('- ⏭️ ' + src.site + ' / ' + (src.urun && src.urun.ad ? src.urun.ad : '') + ': atlandı. ' + mesaj);
 }
 
+// A101 robotu engelliyor; bu linkleri telefon (iPhone Kestirmeler) okuyup veritabanına yazar
+function telefonOkur(src) {
+  return /^https?:\/\/([a-z0-9-]+\.)*a101\.com\.tr\//i.test(src.url || '');
+}
+
 async function main() {
   const r = await db.from('fiyat_kaynaklar').select('*, urun:fiyat_urunler(id, ad, gorsel)');
   if (r.error) throw new Error('Kaynaklar okunamadı: ' + r.error.message);
@@ -408,6 +413,7 @@ async function main() {
     });
     try {
       for (const src of kaynaklar) {
+        if (telefonOkur(src)) { satirlar.push('- 📱 ' + src.site + ': telefondan okunuyor, atlandı'); continue; }
         if (SKIP_SITES[src.site]) { await atla(src, satirlar); continue; }
         const s = await okuDene(context, src.url);
         await isle(src, s, satirlar, sayac);
@@ -424,7 +430,7 @@ async function main() {
   console.log(out);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + '\n');
   // Hiçbir kaynak okunamadıysa kırmızı çarpı göster
-  if (kaynaklar.length && sayac.basarili === 0 && kaynaklar.some(function (k) { return !SKIP_SITES[k.site]; })) {
+  if (kaynaklar.length && sayac.basarili === 0 && kaynaklar.some(function (k) { return !SKIP_SITES[k.site] && !telefonOkur(k); })) {
     process.exitCode = 1;
   }
 }
