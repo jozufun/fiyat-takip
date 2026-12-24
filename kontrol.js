@@ -394,7 +394,7 @@ async function atla(src, satirlar) {
 
 // A101 robotu engelliyor; bu linkleri telefon (iPhone Kestirmeler) okuyup veritabanına yazar
 function telefonOkur(src) {
-  return /^https?:\/\/([a-z0-9-]+\.)*a101\.com\.tr\//i.test(src.url || '');
+    return /^https?:\/\/([a-z0-9-]+\.)*(a101|watsons)\.com\.tr\//i.test(src.url || '');
 }
 
 async function main() {
