@@ -2,10 +2,6 @@ name: Fiyat Kontrol
 
 on:
   workflow_dispatch:
-  schedule:
-    # Türkiye saatiyle 06:00, 11:00, 16:00, 21:00 (GitHub saati UTC kullanır)
-    - cron: '0 3,8,13,18 * * *'
-
 permissions:
   contents: read
 
