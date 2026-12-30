@@ -1,0 +1,99 @@
+name: Hiz Testi
+
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Kurulum
+        run: npm install --no-save playwright @supabase/supabase-js@2 node-html-parser@7
+      - name: Test
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          cat > hiz.js <<'SON'
+          'use strict';
+          // HIZ TESTİ: linkleri tarayıcı açmadan okur. Veritabanına HİÇBİR ŞEY yazmaz.
+          const fs = require('fs');
+          const { parse } = require('node-html-parser');
+          const { createClient } = require('@supabase/supabase-js');
+          const { sonucuCikar } = require('./kontrol');
+
+          const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+          function sayfayiCoz(html, url) {
+            const kok = parse(html);
+            const meta = (sel) => { const e = kok.querySelector(sel); return e ? e.getAttribute('content') || '' : ''; };
+            const ld = kok.querySelectorAll('script[type="application/ld+json"]').map((s) => s.rawText);
+            const pageTitle = (kok.querySelector('title') || {}).text || '';
+            kok.querySelectorAll('script,style,noscript,template').forEach((e) => e.remove());
+            const h1 = kok.querySelector('h1');
+            const govde = kok.querySelector('body') || kok;
+            return {
+              url, ld, pageTitle,
+              ogTitle: meta('meta[property="og:title"]'),
+              ogImage: meta('meta[property="og:image"]'),
+              twImage: meta('meta[name="twitter:image"]'),
+              metaPrice: meta('meta[property="product:price:amount"]') || meta('meta[property="og:price:amount"]') || meta('meta[itemprop="price"]'),
+              imgs: [],
+              h1: h1 ? h1.structuredText.trim() : '',
+              body: govde.structuredText
+            };
+          }
+
+          const yaz = (n) => (n === null || n === undefined ? '-' : Number(n).toFixed(2));
+          const ayni = (a, b) => (a === null || a === undefined ? b === null || b === undefined : b !== null && b !== undefined && Math.abs(a - b) < 0.01);
+
+          async function dene(src) {
+            const t = Date.now();
+            const sure = () => ((Date.now() - t) / 1000).toFixed(1);
+            try {
+              const r = await fetch(src.url, {
+                headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'tr-TR,tr;q=0.9' },
+                signal: AbortSignal.timeout(20000)
+              });
+              const s = sonucuCikar(sayfayiCoz(await r.text(), r.url), r.status);
+              if (s.durum === 'engelli') return { sure: sure(), sonuc: 'ENGELLİ (HTTP ' + r.status + ')', okunan: '-' };
+              if (!r.ok || s.durum === 'hata' || s.fiyat === null) return { sure: sure(), sonuc: 'FİYAT GELMEDİ (HTTP ' + r.status + ')', okunan: '-' };
+              const tamam = ayni(s.fiyat, src.fiyat) && ayni(s.kart, src.kart_fiyati) && s.stokta === src.stokta;
+              return {
+                sure: sure(),
+                sonuc: tamam ? 'UYUYOR' : 'FARKLI',
+                okunan: yaz(s.fiyat) + ' / ' + yaz(s.kart) + (s.stokta === false ? ' / stok yok' : '')
+              };
+            } catch (e) {
+              return { sure: sure(), sonuc: 'AÇILAMADI', okunan: '-' };
+            }
+          }
+
+          async function main() {
+            const adres = new URL(process.env.SUPABASE_URL.trim()).origin;
+            const db = createClient(adres, process.env.SUPABASE_SECRET_KEY.trim(), { auth: { persistSession: false } });
+            const r = await db.from('fiyat_kaynaklar').select('site, url, fiyat, kart_fiyati, stokta, urun:fiyat_urunler(ad)');
+            if (r.error) throw new Error(r.error.message);
+            const satirlar = ['# Hız testi', '', 'Fiyatlar: normal / kartlı-sepette', '',
+              '| Site | Ürün | Saniye | Sonuç | Hızlı okuma | Robotun son okuması |', '|---|---|---|---|---|---|'];
+            for (const src of r.data) {
+              if (/\/\/([a-z0-9-]+\.)*(a101|watsons)\.com\.tr\//i.test(src.url)) continue;
+              const d = await dene(src);
+              const ad = ((src.urun && src.urun.ad) || '').replace(/\|/g, ' ').slice(0, 30);
+              satirlar.push('| ' + [src.site, ad, d.sure, d.sonuc, d.okunan,
+                yaz(src.fiyat) + ' / ' + yaz(src.kart_fiyati) + (src.stokta === false ? ' / stok yok' : '')].join(' | ') + ' |');
+            }
+            const out = satirlar.join('\n');
+            console.log(out);
+            if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + '\n');
+          }
+          main().catch((e) => { console.error(e.message); process.exit(1); });
+          SON
+          node hiz.js
