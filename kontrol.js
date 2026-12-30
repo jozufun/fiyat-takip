@@ -188,7 +188,10 @@ function sonucuCikar(d, status) {
   // Asıl ürünün bölgesi: başlıktan ilk "Sepete Ekle"ye kadar (altındaki öneri ürünleri karışmasın)
   const sepeteIdx = regionLow.indexOf('sepete ekle');
   const anaBolge = sepeteIdx >= 0 ? region.slice(0, sepeteIdx) : region.slice(0, 800);
-  const kampanyaBolge = sepeteIdx >= 0 ? region.slice(0, sepeteIdx + 300) : region.slice(0, 800);
+  let kampanyaBolge = sepeteIdx >= 0 ? region.slice(0, sepeteIdx + 300) : region.slice(0, 800);
+  // Dermoeczanem "Ürüne Özel Kampanyalar" kutusu başka markaların kampanyalarını da gösteriyor; sayma
+  const ozelIdx = kampanyaBolge.toLocaleLowerCase('tr-TR').indexOf('ürüne özel kampanyalar');
+  if (ozelIdx >= 0) kampanyaBolge = kampanyaBolge.slice(0, ozelIdx);
   const anaLow = anaBolge.toLocaleLowerCase('tr-TR');
   const ld = ldBilgi(d.ld);
 
